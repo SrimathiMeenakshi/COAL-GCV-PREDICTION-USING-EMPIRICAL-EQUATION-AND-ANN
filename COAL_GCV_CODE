@@ -1,0 +1,114 @@
+# --- Required Libraries ---
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+# Import mean_absolute_error along with the others
+from sklearn.metrics import r2_score, mean_squared_error, mean_absolute_percentage_error, mean_absolute_error
+from tensorflow.keras.models import Sequential
+from tensorflow.keras.layers import Dense, Input
+from tensorflow.keras.optimizers import Adam
+# We are not using XGBoost in this version
+# from xgboost import XGBRegressor
+
+# --- Helper Function for Evaluation (Updated with MAE) ---
+def print_evaluation_metrics(model_name, y_true, y_pred):
+    """Calculates and prints key performance metrics, including MAE."""
+    r2 = r2_score(y_true, y_pred)
+    mae = mean_absolute_error(y_true, y_pred) # Calculate MAE
+    mse = mean_squared_error(y_true, y_pred)
+    rmse = np.sqrt(mse)
+    mape = mean_absolute_percentage_error(y_true, y_pred)
+    
+    print(f"--- {model_name} Evaluation Metrics ---")
+    print(f"R-squared (R2): {r2:.4f}")
+    print(f"Mean Absolute Error (MAE): {mae:.4f}") # Print MAE
+    print(f"Mean Squared Error (MSE): {mse:.4f}")
+    print(f"Root Mean Squared Error (RMSE): {rmse:.4f}")
+    print(f"Mean Absolute Percentage Error (MAPE): {mape:.4%}")
+    print("-" * 40)
+
+def plot_predictions(model_name, target_variable, y_true, y_pred):
+    """Creates a scatter plot of actual vs. predicted values."""
+    plt.figure(figsize=(8, 8))
+    sns.scatterplot(x=y_true, y=y_pred, alpha=0.6, edgecolor='k')
+    
+    # Plotting the ideal prediction line (y=x)
+    p1 = max(max(y_pred), max(y_true))
+    p2 = min(min(y_pred), min(y_true))
+    plt.plot([p1, p2], [p1, p2], 'r--')
+    
+    plt.title(f'{model_name}: Predicted vs. Actual {target_variable}', fontsize=16)
+    plt.xlabel(f'Actual {target_variable}', fontsize=12)
+    plt.ylabel(f'Predicted {target_variable}', fontsize=12)
+    plt.grid(True)
+    plt.show()
+
+# --- Main Script ---
+
+# 1. Load Data
+try:
+    # Updated to read the CSV file
+    df = pd.read_excel("COAL4000.xlsx")
+    print("Successfully loaded COAL4000.xlsx")
+except FileNotFoundError:
+    print("Error: COAL4000.xlsx - coal_all.csv not found. Please place it in the same directory as the script.")
+    exit()
+
+# 2. Define Features and Targets
+# Features needed for both ANN and Dulong's
+features = ['m', 'sa', 'n', 'c', 's', 'o', 'h'] 
+X = df[features]
+y_gcv = df['gcv']    # Target for GCV
+
+# 3. Split Data for GCV Model
+# Removed y_fc from the split
+X_train, X_test, y_gcv_train, y_gcv_test = train_test_split(
+    X, y_gcv, test_size=0.2, random_state=42
+)
+print(f"Data split into {len(X_train)} training samples and {len(X_test)} testing samples.")
+
+
+# --- Analysis 1: Dulong's Formula for GCV ---
+print("\n--- Calculating GCV using Dulong's Formula ---")
+
+# Apply Dulong's formula to the test set features
+# GCV (MJ/kg) = 0.3383*C + 1.442*(H - O/8) + 0.0942*S
+# We use the X_test dataframe as it contains the feature columns for the test set
+gcv_dulong_pred = 0.3383 * X_test['c'] + 1.442 * (X_test['h'] - X_test['o'] / 8) + 0.0942 * X_test['s']
+
+# Evaluate Dulong's formula as a "prediction"
+print_evaluation_metrics("Dulong's Formula (for GCV)", y_gcv_test, gcv_dulong_pred)
+plot_predictions("Dulong's Formula", "GCV", y_gcv_test, gcv_dulong_pred)
+
+
+# --- Analysis 2: ANN for GCV Prediction ---
+print("\n--- Training ANN for GCV Prediction ---")
+
+# 4. Scale Features for ANN
+scaler = StandardScaler()
+X_train_scaled = scaler.fit_transform(X_train)
+X_test_scaled = scaler.transform(X_test)
+
+# 5. Build and Compile the ANN Model
+ann_model = Sequential([
+    Input(shape=(X_train_scaled.shape[1],)),
+    Dense(32, activation='relu'),
+    Dense(64, activation='relu'),
+    Dense(1)
+])
+ann_model.compile(optimizer=Adam(learning_rate=0.001), loss='mean_squared_error')
+ann_model.summary()
+
+# 6. Train the ANN Model
+ann_model.fit(X_train_scaled, y_gcv_train, epochs=100, batch_size=32, verbose=0)
+print("ANN model training complete.")
+
+# 7. Evaluate the ANN Model
+gcv_ann_pred = ann_model.predict(X_test_scaled).flatten()
+print_evaluation_metrics("ANN (for GCV)", y_gcv_test, gcv_ann_pred)
+plot_predictions("ANN", "GCV", y_gcv_test, gcv_ann_pred)
+
+print("\nCase study complete.")
